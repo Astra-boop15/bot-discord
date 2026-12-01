@@ -30,8 +30,10 @@ function ticketText(language, key, ...args) {
   const messages = {
     fr: {
       setupDone: (channel) => `Le panneau de tickets a été envoyé dans ${channel}.`,
+      setupFailed: 'Impossible d’envoyer le panneau. Vérifie que le bot peut voir le salon et y envoyer des messages.',
+      setupUsage: 'Pour configurer les tickets, utilise `*ma setup ticket` depuis le salon où afficher le panneau. Permission requise : Gérer le serveur.',
       setupOnlyPrefix: 'Utilise `*ma ticket create` pour ouvrir un ticket ou `*ma ticket close` pour fermer celui-ci.',
-      notConfigured: 'Le système de tickets n’est pas configuré. Un administrateur doit utiliser `*ma ticket setup`.',
+      notConfigured: 'Le système de tickets n’est pas configuré. Un administrateur doit utiliser `*ma setup ticket`.',
       alreadyOpen: (channel) => `Tu as déjà un ticket ouvert : ${channel}`,
       created: 'Ticket créé. Explique ta demande ici ; un membre du staff va t’aider.',
       createdReply: (channel) => `Ton ticket est prêt : ${channel}`,
@@ -44,8 +46,10 @@ function ticketText(language, key, ...args) {
     },
     en: {
       setupDone: (channel) => `The ticket panel was posted in ${channel}.`,
+      setupFailed: 'Could not post the panel. Check that the bot can view the channel and send messages.',
+      setupUsage: 'To configure tickets, run `*ma setup ticket` in the channel where the panel should appear. Required permission: Manage Server.',
       setupOnlyPrefix: 'Use `*ma ticket create` to open a ticket or `*ma ticket close` to close it.',
-      notConfigured: 'The ticket system is not configured. An administrator must use `*ma ticket setup`.',
+      notConfigured: 'The ticket system is not configured. An administrator must use `*ma setup ticket`.',
       alreadyOpen: (channel) => `You already have an open ticket: ${channel}`,
       created: 'Ticket created. Describe your request here and a staff member will help you.',
       createdReply: (channel) => `Your ticket is ready: ${channel}`,
@@ -59,6 +63,52 @@ function ticketText(language, key, ...args) {
   };
   const value = messages[language]?.[key] ?? messages.fr[key];
   return typeof value === 'function' ? value(...args) : value;
+}
+
+function buildTicketPanel(language) {
+  const panel = new EmbedBuilder()
+    .setColor(0x5865f2)
+    .setTitle(language === 'en' ? 'Support tickets' : 'Tickets de support')
+    .setDescription(language === 'en'
+      ? 'Click the button below to open a private support ticket.'
+      : 'Clique sur le bouton ci-dessous pour ouvrir un ticket privé avec le staff.');
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('ticket:create')
+      .setLabel(language === 'en' ? 'Create a ticket' : 'Créer un ticket')
+      .setStyle(ButtonStyle.Primary)
+  );
+
+  return { embeds: [panel], components: [row] };
+}
+
+async function setupTicket(message) {
+  const language = getLanguage(message.guildId);
+  if (!message.member?.permissions.has(PermissionFlagsBits.ManageGuild)) {
+    return message.reply(t(language, 'noPermission'));
+  }
+
+  const botMember = message.guild.members.me;
+  const channel = message.channel;
+  if (!channel.permissionsFor(botMember)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory])) {
+    return message.reply(ticketText(language, 'setupFailed'));
+  }
+
+  const all = readSettings();
+  all[message.guildId] = {
+    categoryId: null,
+    supportRoleId: null
+  };
+
+  try {
+    await channel.send(buildTicketPanel(language));
+    saveSettings(all);
+    return message.reply(ticketText(language, 'setupDone', channel));
+  } catch (error) {
+    console.error('Could not post ticket setup panel:', error);
+    return message.reply(ticketText(language, 'setupFailed'));
+  }
 }
 
 async function createTicket(guild, user) {
@@ -173,8 +223,8 @@ module.exports = {
       const supportRole = interaction.options.getRole('support_role');
       const botMember = interaction.guild.members.me;
 
-      if (!channel.permissionsFor(botMember).has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])) {
-        return interaction.reply({ content: t(language, 'botNoPermission'), ephemeral: true });
+      if (!channel.permissionsFor(botMember)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])) {
+        return interaction.reply({ content: ticketText(language, 'setupFailed'), ephemeral: true });
       }
 
       const all = readSettings();
@@ -182,24 +232,15 @@ module.exports = {
         categoryId: category?.id || null,
         supportRoleId: supportRole?.id || null
       };
-      saveSettings(all);
 
-      const panel = new EmbedBuilder()
-        .setColor(0x5865f2)
-        .setTitle(language === 'en' ? 'Support tickets' : 'Tickets de support')
-        .setDescription(language === 'en'
-          ? 'Click the button below to open a private support ticket.'
-          : 'Clique sur le bouton ci-dessous pour ouvrir un ticket privé avec le staff.');
-
-      const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId('ticket:create')
-          .setLabel(language === 'en' ? 'Create a ticket' : 'Créer un ticket')
-          .setStyle(ButtonStyle.Primary)
-      );
-
-      await channel.send({ embeds: [panel], components: [row] });
-      return interaction.reply({ content: ticketText(language, 'setupDone', channel), ephemeral: true });
+      try {
+        await channel.send(buildTicketPanel(language));
+        saveSettings(all);
+        return interaction.reply({ content: ticketText(language, 'setupDone', channel), ephemeral: true });
+      } catch (error) {
+        console.error('Could not post ticket setup panel:', error);
+        return interaction.reply({ content: ticketText(language, 'setupFailed'), ephemeral: true });
+      }
     }
 
     if (sub === 'create') {
@@ -222,11 +263,18 @@ module.exports = {
 
   async executeMessage(message, args) {
     const language = getLanguage(message.guildId);
+
+    if (args.length === 0) {
+      const sub = 'usage';
+      return message.reply(ticketText(language, 'setupUsage'));
+    }
+
     const sub = (args[0] || '').toLowerCase();
 
-    if (sub === 'setup') {
-      return message.reply(ticketText(language, 'setupOnlyPrefix'));
+    if (sub === 'setup' && args.length >= 1) {
+      return setupTicket(message);
     }
+
     if (sub === 'create') {
       const result = await createTicket(message.guild, message.author);
       if (result.error) return message.reply(ticketText(language, result.error));
@@ -241,6 +289,7 @@ module.exports = {
     return message.reply(ticketText(language, 'setupOnlyPrefix'));
   },
 
+  setupTicket,
   createTicket,
   closeTicket,
   ticketText
