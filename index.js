@@ -5,7 +5,7 @@ const path = require('node:path');
 const { Client, Collection, GatewayIntentBits, Events, Partials, PermissionFlagsBits } = require('discord.js');
 const { getLanguage, t } = require('./lib/language');
 const ticketCommand = require('./commands/ticket');
-const { dashboardPayload } = require('./commands/dashboard');
+const { dashboardPayload, dashboardHelpPayload, ticketSetupGuidePayload } = require('./commands/dashboard');
 
 const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildModeration],
@@ -54,11 +54,16 @@ client.on(Events.InteractionCreate, async (interaction) => {
   const language = getLanguage(interaction.guildId);
   try {
     if (interaction.isStringSelectMenu() && interaction.customId === 'dashboard:category') {
-      return interaction.update(dashboardPayload(interaction.client, language, interaction.values[0], PREFIX));
+      return interaction.update(dashboardPayload(interaction.client, language, interaction.values[0], PREFIX, interaction.guildId));
     }
     if (interaction.isButton()) {
+      if (interaction.customId.startsWith('dashboard:refresh:')) {
+        const category = interaction.customId.slice('dashboard:refresh:'.length);
+        return interaction.update(dashboardPayload(interaction.client, language, category, PREFIX, interaction.guildId));
+      }
+      if (interaction.customId === 'dashboard:help') return interaction.reply(dashboardHelpPayload(language));
+      if (interaction.customId === 'dashboard:ticket-setup') return interaction.reply(ticketSetupGuidePayload(language));
       if (interaction.customId === 'dashboard:ping') return interaction.reply({ content: t(language, 'pong', Math.round(client.ws.ping)), ephemeral: true });
-      if (interaction.customId === 'dashboard:help') return interaction.reply({ content: t(language, 'help'), ephemeral: true });
       if (interaction.customId === 'ticket:create') {
         const result = await ticketCommand.createTicket(interaction.guild, interaction.user);
         if (result.error) return interaction.reply({ content: ticketCommand.ticketText(language, result.error), ephemeral: true });
