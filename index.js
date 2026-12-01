@@ -2,7 +2,7 @@ require('dotenv').config();
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { Client, Collection, GatewayIntentBits, Events, Partials, AuditLogEvent, PermissionFlagsBits } = require('discord.js');
+const { Client, Collection, GatewayIntentBits, Events, Partials, PermissionFlagsBits } = require('discord.js');
 const { getLanguage, t } = require('./lib/language');
 const ticketCommand = require('./commands/ticket');
 const { dashboardPayload } = require('./commands/dashboard');
@@ -13,6 +13,7 @@ const client = new Client({
 });
 client.commands = new Collection();
 
+const PREFIX = '*ma';
 const antiRaidPath = path.join(__dirname, 'data', 'anti-raid.json');
 function readAntiRaid() {
   try { return JSON.parse(fs.readFileSync(antiRaidPath, 'utf8')); }
@@ -35,16 +36,15 @@ client.once(Events.ClientReady, (readyClient) => console.log(`Bot connecté en t
 client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot || !message.guild) return;
 
-  // Prefixes supported: *ma, **ma and * / ** (the latter stay optional aliases).
-  const match = message.content.match(/^((?:\*ma|\*\*ma|\*|\*\*))\s*(.*)$/i);
+  const match = message.content.match(/^\s*\*ma\s+(.+)$/i);
   if (!match) return;
-  const [, , input] = match;
-  const [commandName, ...args] = input.trim().split(/\s+/);
+
+  const [commandName, ...args] = match[1].trim().split(/\s+/);
   if (!commandName) return;
 
   const command = client.commands.get(commandName.toLowerCase());
   if (!command || typeof command.executeMessage !== 'function') {
-    return message.reply(`Commande inconnue. Essaie \`*ma aide\`, \`**ma aide\` ou \`/aide\`.`);
+    return message.reply(`Commande inconnue. Essaie \`${PREFIX} aide\` ou \`${PREFIX} dashboard\`.`);
   }
   try { await command.executeMessage(message, args); }
   catch (error) { console.error(error); await message.reply('Une erreur est survenue pendant cette commande.'); }
@@ -54,7 +54,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
   const language = getLanguage(interaction.guildId);
   try {
     if (interaction.isStringSelectMenu() && interaction.customId === 'dashboard:category') {
-      return interaction.update(dashboardPayload(interaction.client, language, interaction.values[0]));
+      return interaction.update(dashboardPayload(interaction.client, language, interaction.values[0], PREFIX));
     }
     if (interaction.isButton()) {
       if (interaction.customId === 'dashboard:ping') return interaction.reply({ content: t(language, 'pong', Math.round(client.ws.ping)), ephemeral: true });
@@ -83,8 +83,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
   }
 });
 
-// Anti-raid: detect and quarantine unusually rapid joins.
-// Configure with *ma antiraid on or *ma antiraid off (Manage Guild permission required).
 const joins = new Map();
 client.on(Events.GuildMemberAdd, async (member) => {
   const settings = readAntiRaid()[member.guild.id];
@@ -114,12 +112,8 @@ client.on(Events.GuildMemberAdd, async (member) => {
   }
 });
 
-// Prefix administration command for anti-raid.
 const antiRaidCommand = {
-  data: {
-    name: 'antiraid',
-    toJSON() { return { name: 'antiraid', description: 'Configure anti-raid protection' }; }
-  },
+  data: { name: 'antiraid', toJSON() { return { name: 'antiraid', description: 'Configure anti-raid protection' }; } },
   executeMessage: async (message, args) => {
     if (!message.member.permissions.has(PermissionFlagsBits.ManageGuild)) {
       return message.reply(t(getLanguage(message.guildId), 'noPermission'));
@@ -141,7 +135,7 @@ const antiRaidCommand = {
       return message.reply('🛡️ Anti-raid désactivé.');
     }
     const enabled = all[message.guildId].enabled === true;
-    return message.reply(`🛡️ Anti-raid : **${enabled ? 'activé' : 'désactivé'}**. Utilise \`*ma antiraid on\` ou \`*ma antiraid off\`.`);
+    return message.reply(`🛡️ Anti-raid : **${enabled ? 'activé' : 'désactivé'}**. Utilise \`${PREFIX} antiraid on\` ou \`${PREFIX} antiraid off\`.`);
   }
 };
 client.commands.set('antiraid', antiRaidCommand);
