@@ -6,7 +6,8 @@
   "type": "commonjs",
   "scripts": {
     "start": "node index.js",
-    "deploy": "node deploy-commands.js"
+    "deploy": "node deploy-commands.js",
+    "check": "node --check index.js && node --check commands/ticket.js && node --check commands/dashboard.js && node --check lib/language.js"
   },
   "engines": {
     "node": ">=18"
